@@ -1,0 +1,21 @@
+apiVersion: v2
+name: runwise
+description: >-
+  AI-assisted incident triage for Kubernetes. Receives Prometheus Alertmanager webhooks,
+  gathers pod/event/log context, matches runbooks and writes a triage summary.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - sre
+  - incident-response
+  - alertmanager
+  - prometheus
+  - runbooks
+home: https://github.com/saiswaroopkakuru/runwise
+sources:
+  - https://github.com/saiswaroopkakuru/runwise
+maintainers:
+  - name: Sai Swaroop Reddy Kakuru
+    url: https://github.com/saiswaroopkakuru

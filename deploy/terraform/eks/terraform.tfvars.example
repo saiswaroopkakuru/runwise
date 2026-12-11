@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars and adjust. terraform.tfvars is for non-secret values only:
+# pass secrets as environment variables instead, e.g.
+#   export TF_VAR_anthropic_api_key=sk-ant-...
+#   export TF_VAR_slack_webhook_url=https://hooks.slack.com/services/...
+
+region              = "us-west-2"
+cluster_name        = "runwise-demo"
+kubernetes_version  = "1.31"
+node_instance_types = ["t3.medium"]
+node_desired_size   = 2
+
+runwise_image_repository = "ghcr.io/saiswaroopkakuru/runwise"
+runwise_image_tag        = ""
+
+# "mock" needs no key and makes no network calls; "anthropic" needs TF_VAR_anthropic_api_key.
+llm_provider = "mock"
+
+tags = {
+  Owner       = "your-name"
+  Environment = "demo"
+}

@@ -1,0 +1,41 @@
+Runwise {{ .Chart.AppVersion }} is installed as "{{ include "runwise.fullname" . }}" in namespace {{ .Release.Namespace }}.
+
+  LLM provider:      {{ .Values.config.llmProvider }}{{ if eq .Values.config.llmProvider "mock" }} (rule-based, no API key needed){{ end }}
+  Context provider:  {{ .Values.config.contextProvider }}{{ if and (eq .Values.config.contextProvider "kubernetes") (not .Values.rbac.create) }}  WARNING: rbac.create=false, make sure the ServiceAccount can read pods, logs and events{{ end }}
+
+1. Point Alertmanager at the webhook:
+
+   receivers:
+     - name: runwise
+       webhook_configs:
+         - url: http://{{ include "runwise.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/webhook/alertmanager
+           send_resolved: true
+{{- if or .Values.secrets.webhookToken .Values.secrets.existingSecret }}
+           http_config:
+             authorization:
+               credentials: <the RUNWISE_WEBHOOK_TOKEN value>
+{{- end }}
+
+2. Look at the latest triage reports:
+
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "runwise.fullname" . }} 8080:{{ .Values.service.port }}
+   curl -s localhost:8080/api/reports | jq '.[0]'
+
+3. Send a sample alert (from the repo root):
+
+   scripts/send-alert.sh examples/alert-crashloop.json http://localhost:8080
+{{- if eq .Values.config.llmProvider "anthropic" }}
+{{- if not (or .Values.secrets.anthropicApiKey .Values.secrets.existingSecret) }}
+
+WARNING: config.llmProvider is "anthropic" but no API key is configured. Set
+secrets.anthropicApiKey or secrets.existingSecret (key ANTHROPIC_API_KEY); until then every
+triage run will fall back to the rule-based summarizer.
+{{- end }}
+{{- end }}
+{{- if .Values.serviceMonitor.enabled }}
+
+Metrics are scraped by the ServiceMonitor "{{ include "runwise.fullname" . }}".
+{{- end }}
+{{- if .Values.prometheusRule.enabled }}
+SLO alerts for Runwise itself are defined in the PrometheusRule "{{ include "runwise.fullname" . }}".
+{{- end }}

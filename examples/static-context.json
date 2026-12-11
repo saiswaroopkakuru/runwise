@@ -1,0 +1,26 @@
+{
+  "shop/checkout-7d9f8b6c5-x2k4q": {
+    "pods": [
+      {"name": "checkout-7d9f8b6c5-x2k4q", "phase": "Running", "ready": false, "restarts": 14,
+       "node": "ip-10-0-3-17", "last_termination_reason": "Error", "last_exit_code": 1,
+       "waiting_reason": "CrashLoopBackOff"}
+    ],
+    "events": [
+      {"type": "Warning", "reason": "BackOff", "message": "Back-off restarting failed container checkout",
+       "object": "Pod/checkout-7d9f8b6c5-x2k4q", "count": 41}
+    ],
+    "log_excerpt": "# checkout-7d9f8b6c5-x2k4q (previous container)\nINFO starting checkout v2.14.0\nINFO connecting to postgres://checkout:[REDACTED]@orders-db:5432/orders\nERROR KeyError: 'PAYMENTS_API_URL' is not set\nTraceback (most recent call last):\n  File \"/app/main.py\", line 12, in <module>\nKeyError: 'PAYMENTS_API_URL'",
+    "rollout": {"workload": "deployment/checkout", "revision": "37", "image": "registry.example.com/checkout:2.14.0",
+                "desired_replicas": 3, "ready_replicas": 0}
+  },
+  "ContainerOOMKilled": {
+    "pods": [
+      {"name": "flaky-api-6c8d7b9f4-p7mzn", "phase": "Running", "ready": true, "restarts": 3,
+       "last_termination_reason": "OOMKilled", "last_exit_code": 137}
+    ],
+    "events": [],
+    "log_excerpt": "INFO allocated 180 MiB of 192 MiB budget\nWARN memory pressure, GC unable to free",
+    "rollout": {"workload": "deployment/flaky-api", "revision": "4", "image": "flaky-api:0.1.0",
+                "desired_replicas": 2, "ready_replicas": 2}
+  }
+}

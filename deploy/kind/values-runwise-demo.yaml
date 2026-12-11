@@ -1,0 +1,33 @@
+# Runwise chart values for the local kind demo.
+#   helm upgrade --install runwise deploy/helm/runwise -n runwise --create-namespace \
+#     -f deploy/kind/values-runwise-demo.yaml
+#
+# The image is built locally and loaded with `kind load docker-image runwise:dev`.
+# To try the Anthropic provider instead of the rule-based one:
+#   kubectl -n runwise create secret generic runwise-secrets \
+#     --from-literal=ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
+#   helm upgrade runwise deploy/helm/runwise -n runwise -f deploy/kind/values-runwise-demo.yaml \
+#     --set config.llmProvider=anthropic --set secrets.existingSecret=runwise-secrets
+
+image:
+  repository: runwise
+  tag: dev
+  pullPolicy: Never
+
+config:
+  llmProvider: mock
+  contextProvider: kubernetes
+  # Re-triage a still-firing alert after 5 minutes so repeated demo runs show new reports.
+  dedupTtlSeconds: 300
+  logLevel: INFO
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+  interval: 15s
+
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

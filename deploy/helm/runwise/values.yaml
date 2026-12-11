@@ -1,0 +1,201 @@
+# Default values for the runwise chart.
+# Every key here is referenced by a template; see README.md in the repo root for the
+# end-to-end setup (Alertmanager -> Runwise -> Slack).
+
+# -- Number of Runwise pods. Reports and the dedup cache are kept in memory per pod, so with
+# more than one replica each pod only knows about the alerts it received. One replica is
+# usually enough: triage work is bounded by config.maxConcurrentTriage.
+replicaCount: 1
+
+image:
+  # -- Container image repository.
+  repository: ghcr.io/saiswaroopkakuru/runwise
+  # -- Image tag. Defaults to the chart appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# -- Pull secrets for private registries, e.g. [{name: regcred}].
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Non-secret settings, rendered into a ConfigMap and loaded as RUNWISE_* env vars.
+config:
+  # -- LLM backend: "mock" (rule-based, no network, no key) or "anthropic".
+  llmProvider: mock
+  # -- Model name passed to the provider when llmProvider is "anthropic".
+  llmModel: claude-sonnet-5-5
+  # -- Seconds before an LLM call is abandoned and the rule-based fallback is used.
+  llmTimeoutSeconds: 30
+  # -- Where cluster context comes from: "kubernetes" (in-cluster API, needs rbac.create),
+  # "static" (JSON file, for demos) or "none".
+  contextProvider: kubernetes
+  # -- Path of a JSON file for the "static" context provider (mount it with extraVolumes).
+  staticContextFile: ""
+  # -- Directory scanned (recursively) for *.md runbooks. The image ships runbooks here.
+  runbookDir: /app/runbooks
+  # -- Optional base URL used to build links to runbooks in reports, e.g. a Git web URL.
+  runbookBaseUrl: ""
+  # -- Seconds an alert fingerprint is remembered so repeat notifications are not re-triaged.
+  dedupTtlSeconds: 900
+  # -- Maximum triage runs executing at once; extra alerts are queued, then dropped.
+  maxConcurrentTriage: 4
+  # -- Number of recent reports kept in memory for GET /api/reports.
+  reportHistory: 200
+  # -- Also triage alerts when Alertmanager reports them resolved.
+  triageResolved: false
+  # -- Lines of container log included in the context (after redaction).
+  logTailLines: 80
+  # -- Maximum Kubernetes events included in the context.
+  maxEvents: 15
+  # -- Python log level: DEBUG, INFO, WARNING, ERROR.
+  logLevel: INFO
+
+# -- Extra environment variables for the container (list of EnvVar objects).
+extraEnv: []
+
+# Sensitive settings. Either point at a Secret you manage (recommended: External Secrets,
+# Sealed Secrets, SOPS...) or let the chart create one from the values below.
+secrets:
+  # -- Name of an existing Secret. When set, nothing below is used and no Secret is created.
+  # Expected keys (all optional): ANTHROPIC_API_KEY, RUNWISE_SLACK_WEBHOOK_URL,
+  # RUNWISE_WEBHOOK_TOKEN.
+  existingSecret: ""
+  # -- Anthropic API key, needed when config.llmProvider is "anthropic".
+  anthropicApiKey: ""
+  # -- Slack incoming-webhook URL; when set, every report is also posted to Slack.
+  slackWebhookUrl: ""
+  # -- Bearer token Alertmanager must send (http_config.authorization.credentials).
+  webhookToken: ""
+
+# Extra runbooks shipped as a ConfigMap, keyed by file name (letters, digits, "-", "_", ".").
+# mode "alongside" mounts them under <config.runbookDir>/extra next to the runbooks built into
+# the image; mode "replace" mounts them in /etc/runwise/runbooks and points Runwise there, so
+# only these are used.
+runbooks:
+  mode: alongside
+  # -- Map of file name -> markdown content.
+  extra: {}
+  # payments-down.md: |
+  #   ---
+  #   id: payments-down
+  #   title: Payments API down
+  #   alerts: [PaymentsApiDown]
+  #   keywords: [payments, 5xx]
+  #   ---
+  #   ## Checks
+  #   1. ...
+
+serviceAccount:
+  # -- Create a ServiceAccount for Runwise.
+  create: true
+  # -- Name to use; generated from the fullname when empty.
+  name: ""
+  annotations: {}
+  # -- Mount the API token. Required for config.contextProvider "kubernetes".
+  automountServiceAccountToken: true
+
+rbac:
+  # -- Create a read-only ClusterRole (pods, pods/log, events, replicasets, deployments)
+  # and bind it to the ServiceAccount. Needed for config.contextProvider "kubernetes".
+  create: true
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# -- Pod annotations. Prometheus scrape annotations are added separately (see metrics).
+podAnnotations: {}
+podLabels: {}
+
+metrics:
+  # -- Add prometheus.io/scrape|port|path annotations for annotation-based scraping.
+  podAnnotations: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: http
+  initialDelaySeconds: 2
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+# -- Gives in-flight triage runs time to finish on shutdown (the app drains for 10s).
+terminationGracePeriodSeconds: 30
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+# -- Extra volumes / mounts, e.g. a static context file for demos.
+extraVolumes: []
+extraVolumeMounts: []
+
+podDisruptionBudget:
+  # -- Create a PodDisruptionBudget. Only useful with replicaCount > 1; with a single
+  # replica and minAvailable 1 it blocks node drains.
+  enabled: false
+  minAvailable: 1
+  # -- When set (e.g. 1), used instead of minAvailable.
+  maxUnavailable: ""
+
+# Prometheus Operator integration (kube-prometheus-stack). Runwise sits on the alert path,
+# so it gets its own SLO alerts: if triage is failing or slow, on-call is flying blind.
+serviceMonitor:
+  # -- Create a monitoring.coreos.com/v1 ServiceMonitor.
+  enabled: false
+  # -- Extra labels, e.g. {release: kube-prometheus-stack} to match the operator's selector.
+  labels: {}
+  interval: 30s
+  scrapeTimeout: 10s
+
+prometheusRule:
+  # -- Create a PrometheusRule with SLO alerts for Runwise itself.
+  enabled: false
+  # -- Extra labels, e.g. {release: kube-prometheus-stack}.
+  labels: {}
+  # -- Labels added to every alert.
+  additionalAlertLabels:
+    team: sre
+  # -- RunwiseTriageErrors fires when this share of triage runs end in "error".
+  errorRatioThreshold: 0.05
+  # -- RunwiseTriageSlow fires when p95 end-to-end triage time exceeds this many seconds.
+  latencyP95ThresholdSeconds: 20
+  # -- RunwiseLLMFallbackHigh fires when this share of triage runs fell back to rules.
+  fallbackRatioThreshold: 0.25

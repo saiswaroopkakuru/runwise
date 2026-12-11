@@ -1,0 +1,116 @@
+# flaky-api: the sample app that the demo breaks on purpose (see demo/flaky-api/README.md).
+# The image is built locally and loaded into kind (`make demo-up`), hence pullPolicy Never.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flaky-api
+  namespace: demo
+  labels:
+    app: flaky-api
+    app.kubernetes.io/name: flaky-api
+    app.kubernetes.io/part-of: runwise-demo
+  annotations:
+    kubernetes.io/change-cause: "release 0.1.0: initial deploy"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  # Short deadline so a bad rollout (make break-crash) is flagged as stuck within minutes.
+  progressDeadlineSeconds: 120
+  selector:
+    matchLabels:
+      app: flaky-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: flaky-api
+        app.kubernetes.io/name: flaky-api
+        app.kubernetes.io/part-of: runwise-demo
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flaky-api
+          image: flaky-api:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: FLAKY_LOG_LEVEL
+              value: INFO
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              # Small on purpose: `make break-oom` leaks memory until the kernel kills it.
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flaky-api
+  namespace: demo
+  labels:
+    app: flaky-api
+    app.kubernetes.io/name: flaky-api
+    app.kubernetes.io/part-of: runwise-demo
+spec:
+  selector:
+    app: flaky-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+# Scraped by the Prometheus that kube-prometheus-stack installs. deploy/prometheus/demo-rules.yaml
+# turns these metrics into HTTPErrorRateHigh, HTTPLatencyHigh and ErrorBudgetBurn alerts.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: flaky-api
+  namespace: demo
+  labels:
+    app: flaky-api
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: flaky-api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

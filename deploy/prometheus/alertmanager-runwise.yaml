@@ -1,0 +1,68 @@
+# Standalone Alertmanager configuration that sends alerts to Runwise.
+#
+# Use this if you run Alertmanager yourself (binary, Docker, or your own manifests). With
+# kube-prometheus-stack, put the same route/receiver under `alertmanager.config` in the chart
+# values instead (see deploy/kind/values-kube-prometheus-stack.yaml).
+#
+# Validate with:  amtool check-config alertmanager-runwise.yaml
+#
+# Runwise checks the bearer token when RUNWISE_WEBHOOK_TOKEN (chart: secrets.webhookToken) is
+# set. Mount the same token into Alertmanager as a file, e.g. from a Kubernetes Secret:
+#   kubectl -n monitoring create secret generic runwise-webhook-token --from-literal=token=...
+# and mount it at /etc/alertmanager/secrets/runwise-webhook-token/.
+
+global:
+  # Mark an alert resolved if Prometheus stops re-sending it for this long.
+  resolve_timeout: 5m
+
+route:
+  # Default receiver: everything goes to Runwise unless a child route says otherwise.
+  receiver: runwise
+  # One notification (and so one triage run) per alert name and workload. Alerts for the
+  # same service arriving together are batched, which keeps Runwise and the LLM bill quiet
+  # during an alert storm.
+  group_by: [alertname, namespace, service]
+  # Wait for alerts in a new group to arrive before the first notification.
+  group_wait: 30s
+  # Wait before notifying about new alerts added to a group already notified.
+  group_interval: 5m
+  # Re-send a still-firing group. Runwise also de-duplicates by fingerprint
+  # (RUNWISE_DEDUP_TTL_SECONDS), so repeats are cheap.
+  repeat_interval: 4h
+
+  routes:
+    # Watchdog is the always-firing "the alerting pipeline works" alert. Send it to a dead-end
+    # receiver (or to a dead man's switch service) rather than triaging it.
+    - receiver: "null"
+      matchers:
+        - alertname = "Watchdog"
+    # kube-prometheus-stack's InfoInhibitor exists only to inhibit info alerts.
+    - receiver: "null"
+      matchers:
+        - alertname = "InfoInhibitor"
+
+inhibit_rules:
+  # While a critical alert fires, hold back the warning version of the same alert for the
+  # same workload (e.g. fast and slow ErrorBudgetBurn).
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: [alertname, namespace, service]
+
+receivers:
+  - name: "null"
+
+  - name: runwise
+    webhook_configs:
+      - url: http://runwise.runwise.svc:8080/webhook/alertmanager
+        # Runwise records resolved notifications (and can triage them with
+        # RUNWISE_TRIAGE_RESOLVED=true).
+        send_resolved: true
+        # 0 = send every alert in the group.
+        max_alerts: 0
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/secrets/runwise-webhook-token/token
+          follow_redirects: false

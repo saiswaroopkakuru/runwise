@@ -1,0 +1,22 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "runwise",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "HTTPErrorRateHigh",
+        "severity": "critical",
+        "namespace": "demo",
+        "service": "flaky-api"
+      },
+      "annotations": {
+        "summary": "5xx error rate is above 5% for flaky-api.",
+        "description": "18.2% of requests to demo/flaky-api failed over the last 5 minutes."
+      },
+      "startsAt": "2026-12-11T16:05:00Z",
+      "fingerprint": "99aa88bb77cc66dd"
+    }
+  ]
+}

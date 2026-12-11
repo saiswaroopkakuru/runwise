@@ -1,0 +1,178 @@
+# Alerts for the demo app "flaky-api" (namespace demo).
+#
+# flaky-api exposes:
+#   http_requests_total{route, code}            counter
+#   http_request_duration_seconds_bucket{le}    histogram
+#
+# Each alert name matches the `alerts:` list of a runbook in runbooks/, so Runwise can pair
+# the alert with the right runbook:
+#   HTTPErrorRateHigh, ErrorBudgetBurn -> runbooks/http-error-rate.md
+#   HTTPLatencyHigh                    -> runbooks/http-latency.md
+#   ContainerOOMKilled                 -> runbooks/container-oomkilled.md
+#
+# The selectors only filter on namespace="demo" (flaky-api is the only app there that
+# exposes these metrics), so they work whether flaky-api is scraped by a ServiceMonitor,
+# a PodMonitor or annotations. The service label is added statically.
+#
+# The release label must match the ruleSelector of the Prometheus that kube-prometheus-stack
+# installs (by default it selects rules labelled with the Helm release name).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flaky-api
+  namespace: demo
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: flaky-api
+    app.kubernetes.io/part-of: runwise-demo
+spec:
+  groups:
+    # ------------------------------------------------------------------------------------
+    # Recording rules: share of requests that returned 5xx, over the four windows the
+    # multi-window multi-burn-rate SLO alert needs. Precomputing them keeps the alert
+    # expressions cheap and readable.
+    # ------------------------------------------------------------------------------------
+    - name: flaky-api.slo.rules
+      interval: 30s
+      rules:
+        - record: namespace_service:http_requests_error_ratio:rate5m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{namespace="demo", code=~"5.."}[5m]))
+              /
+            sum by (namespace) (rate(http_requests_total{namespace="demo"}[5m]))
+          labels:
+            service: flaky-api
+        - record: namespace_service:http_requests_error_ratio:rate30m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{namespace="demo", code=~"5.."}[30m]))
+              /
+            sum by (namespace) (rate(http_requests_total{namespace="demo"}[30m]))
+          labels:
+            service: flaky-api
+        - record: namespace_service:http_requests_error_ratio:rate1h
+          expr: |
+            sum by (namespace) (rate(http_requests_total{namespace="demo", code=~"5.."}[1h]))
+              /
+            sum by (namespace) (rate(http_requests_total{namespace="demo"}[1h]))
+          labels:
+            service: flaky-api
+        - record: namespace_service:http_requests_error_ratio:rate6h
+          expr: |
+            sum by (namespace) (rate(http_requests_total{namespace="demo", code=~"5.."}[6h]))
+              /
+            sum by (namespace) (rate(http_requests_total{namespace="demo"}[6h]))
+          labels:
+            service: flaky-api
+
+    # ------------------------------------------------------------------------------------
+    # Symptom alerts for flaky-api.
+    # ------------------------------------------------------------------------------------
+    - name: flaky-api.alerts
+      rules:
+        - alert: HTTPErrorRateHigh
+          expr: |
+            namespace_service:http_requests_error_ratio:rate5m{namespace="demo", service="flaky-api"} > 0.05
+          for: 2m
+          labels:
+            severity: critical
+            service: flaky-api
+          annotations:
+            summary: "flaky-api is returning 5xx for {{ $value | humanizePercentage }} of requests"
+            description: >-
+              {{ $value | humanizePercentage }} of HTTP requests to service flaky-api in
+              namespace {{ $labels.namespace }} returned a 5xx status over the last 5 minutes
+              (threshold 5%). Check recent deploys, pod restarts and downstream dependencies.
+
+        - alert: HTTPLatencyHigh
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (namespace, le) (rate(http_request_duration_seconds_bucket{namespace="demo"}[5m]))
+            ) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+            service: flaky-api
+          annotations:
+            summary: "flaky-api p95 latency is {{ $value | humanizeDuration }}"
+            description: >-
+              The 95th percentile request latency of service flaky-api in namespace
+              {{ $labels.namespace }} has been {{ $value | humanizeDuration }} for more than
+              5 minutes (threshold 500ms). Look for CPU throttling, slow dependencies or a
+              traffic spike.
+
+        - alert: ContainerOOMKilled
+          # The last-terminated-reason series stays at 1 long after the event, so it is only
+          # interesting while the container is also restarting. `and on (...)` keeps the
+          # left-hand labels: namespace, pod, container.
+          expr: |
+            max by (namespace, pod, container) (
+              kube_pod_container_status_last_terminated_reason{namespace="demo", reason="OOMKilled"}
+            ) == 1
+            and on (namespace, pod, container)
+            max by (namespace, pod, container) (
+              increase(kube_pod_container_status_restarts_total{namespace="demo"}[10m])
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Container {{ $labels.container }} in pod {{ $labels.pod }} was OOMKilled"
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.namespace }}/{{ $labels.pod }}
+              was killed for exceeding its memory limit and restarted in the last 10 minutes.
+              Compare the memory limit with actual usage and look for a leak or a load spike.
+
+    # ------------------------------------------------------------------------------------
+    # SLO: 99.5% of requests succeed (non-5xx) over 30 days, so the error budget is 0.5%.
+    # Multi-window multi-burn-rate alerting, as in the Google SRE workbook:
+    #   fast burn: 14.4x budget over 1h, confirmed over 5m  -> 2% of a 30d budget in 1h  (page)
+    #   slow burn:  6x   budget over 6h, confirmed over 30m -> 5% of a 30d budget in 6h  (ticket)
+    # The short window makes the alert reset quickly once the burn stops.
+    # ------------------------------------------------------------------------------------
+    - name: flaky-api.slo.alerts
+      rules:
+        - alert: ErrorBudgetBurn
+          expr: |
+            (
+              namespace_service:http_requests_error_ratio:rate1h{namespace="demo", service="flaky-api"} > (14.4 * 0.005)
+            and
+              namespace_service:http_requests_error_ratio:rate5m{namespace="demo", service="flaky-api"} > (14.4 * 0.005)
+            )
+          for: 2m
+          labels:
+            severity: critical
+            service: flaky-api
+            slo: availability-99.5
+            burn: fast
+            long_window: 1h
+            short_window: 5m
+          annotations:
+            summary: "flaky-api is burning its error budget 14.4x too fast"
+            description: >-
+              Service flaky-api in namespace {{ $labels.namespace }} has a 1h error ratio of
+              {{ $value | humanizePercentage }}, over 14.4x the 0.5% budget of its 99.5%
+              availability SLO (confirmed over 5m). At this rate 2% of the 30-day error budget
+              is spent every hour.
+
+        - alert: ErrorBudgetBurn
+          expr: |
+            (
+              namespace_service:http_requests_error_ratio:rate6h{namespace="demo", service="flaky-api"} > (6 * 0.005)
+            and
+              namespace_service:http_requests_error_ratio:rate30m{namespace="demo", service="flaky-api"} > (6 * 0.005)
+            )
+          for: 15m
+          labels:
+            severity: warning
+            service: flaky-api
+            slo: availability-99.5
+            burn: slow
+            long_window: 6h
+            short_window: 30m
+          annotations:
+            summary: "flaky-api is burning its error budget 6x too fast"
+            description: >-
+              Service flaky-api in namespace {{ $labels.namespace }} has a 6h error ratio of
+              {{ $value | humanizePercentage }}, over 6x the 0.5% budget of its 99.5%
+              availability SLO (confirmed over 30m). At this rate the 30-day error budget is
+              gone in 5 days.

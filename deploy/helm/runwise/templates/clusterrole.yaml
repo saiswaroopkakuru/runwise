@@ -1,0 +1,16 @@
+{{- if .Values.rbac.create }}
+# Read-only access for gathering triage context. No secrets, no write verbs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "runwise.fullname" . }}
+  labels:
+    {{- include "runwise.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "deployments"]
+    verbs: ["get"]
+{{- end }}

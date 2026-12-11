@@ -1,0 +1,23 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "runwise",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "ContainerOOMKilled",
+        "severity": "warning",
+        "namespace": "demo",
+        "pod": "flaky-api-6c8d7b9f4-p7mzn",
+        "container": "flaky-api"
+      },
+      "annotations": {
+        "summary": "Container was OOMKilled.",
+        "description": "Container flaky-api in demo/flaky-api-6c8d7b9f4-p7mzn was killed for exceeding its memory limit."
+      },
+      "startsAt": "2026-12-11T15:20:00Z",
+      "fingerprint": "0f1e2d3c4b5a6978"
+    }
+  ]
+}

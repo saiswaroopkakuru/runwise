@@ -1,0 +1,104 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $job := include "runwise.jobSelector" . }}
+{{- $alertLabels := .Values.prometheusRule.additionalAlertLabels }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "runwise.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runwise.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: runwise.slo
+      rules:
+        - alert: RunwiseDown
+          # absent() also covers "never scraped", e.g. a broken ServiceMonitor.
+          expr: absent(up{ {{- $job -}} } == 1)
+          for: 5m
+          labels:
+            severity: critical
+            {{- with $alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Runwise is down or not being scraped
+            description: >-
+              No healthy Runwise target in {{ .Release.Namespace }} for 5 minutes. Alerts still
+              reach Alertmanager receivers, but no triage reports are being produced.
+
+        - alert: RunwiseTriageErrors
+          expr: |
+            (
+              sum(rate(runwise_triage_total{ {{- $job }}, outcome="error"}[10m]))
+              /
+              sum(rate(runwise_triage_total{ {{- $job -}} }[10m]))
+            ) > {{ .Values.prometheusRule.errorRatioThreshold }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Runwise triage error ratio is above SLO
+            description: >-
+              {{`{{ $value | humanizePercentage }}`}} of triage runs ended in error over the
+              last 10 minutes (threshold {{ .Values.prometheusRule.errorRatioThreshold }}).
+              Check the Runwise logs and runwise_context_errors_total.
+
+        - alert: RunwiseTriageSlow
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(runwise_triage_duration_seconds_bucket{ {{- $job -}} }[10m]))
+            ) > {{ .Values.prometheusRule.latencyP95ThresholdSeconds }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Runwise p95 triage time is above SLO
+            description: >-
+              p95 time from alert to report is {{`{{ $value | humanizeDuration }}`}}
+              (threshold {{ .Values.prometheusRule.latencyP95ThresholdSeconds }}s). Look at
+              runwise_stage_duration_seconds to find the slow stage (context, llm, notify).
+
+        - alert: RunwiseLLMFallbackHigh
+          expr: |
+            (
+              sum(rate(runwise_llm_fallback_total{ {{- $job -}} }[30m]))
+              /
+              sum(rate(runwise_triage_total{ {{- $job -}} }[30m]))
+            ) > {{ .Values.prometheusRule.fallbackRatioThreshold }}
+          for: 30m
+          labels:
+            severity: info
+            {{- with $alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Runwise is falling back to rule-based summaries
+            description: >-
+              {{`{{ $value | humanizePercentage }}`}} of triage runs used the rule-based
+              fallback over 30 minutes. The LLM provider may be failing, timing out or
+              rate-limiting; see runwise_llm_requests_total by outcome.
+
+        - alert: RunwiseAlertsDropped
+          expr: sum(increase(runwise_alerts_skipped_total{ {{- $job }}, reason="queue_full"}[10m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            {{- with $alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Runwise dropped alerts because its triage queue was full
+            description: >-
+              Alerts were skipped with reason queue_full in the last 10 minutes. Raise
+              config.maxConcurrentTriage or investigate why triage runs are slow.
+{{- end }}

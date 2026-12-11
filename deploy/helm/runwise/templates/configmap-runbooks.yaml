@@ -1,0 +1,14 @@
+{{- if .Values.runbooks.extra }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "runwise.fullname" . }}-runbooks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runwise.labels" . | nindent 4 }}
+data:
+  {{- range $file, $content := .Values.runbooks.extra }}
+  {{ $file | quote }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+{{- end }}
