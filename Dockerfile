@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---- builder: install the package and its extras into an isolated venv ----
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -18,7 +18,7 @@ COPY src ./src
 RUN pip install ".[kubernetes,anthropic]"
 
 # ---- runtime: slim image, no build tools, non-root ----
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 LABEL org.opencontainers.image.title="runwise" \
       org.opencontainers.image.description="AI-assisted incident triage for Kubernetes alerts" \
