@@ -100,7 +100,7 @@ module "eks" {
   cluster_addons = {
     coredns    = {}
     kube-proxy = {}
-    vpc-cni    = {
+    vpc-cni = {
       before_compute = true
     }
     eks-pod-identity-agent = {}
@@ -163,7 +163,7 @@ resource "kubernetes_namespace_v1" "monitoring" {
 
 resource "kubernetes_namespace_v1" "runwise" {
   metadata {
-    name   = "runwise"
+    name = "runwise"
     labels = {
       "app.kubernetes.io/part-of" = "runwise"
     }
